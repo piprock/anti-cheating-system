@@ -241,11 +241,18 @@ function startGazeCapture(video) {
   canvas.height = GAZE_CONFIG.VIDEO_HEIGHT;
   const ctx = canvas.getContext("2d");
 
-  gazeState.timerId = setInterval(async () => {
+  let busy = false;  // skip a tick while the previous frame is still being processed
+  gazeState.timerId = setInterval(() => {
+    if (busy) return;
+    busy = true;
     ctx.drawImage(video, 0, 0, GAZE_CONFIG.VIDEO_WIDTH, GAZE_CONFIG.VIDEO_HEIGHT);
     
     canvas.toBlob(async (blob) => {
-      await processGazeFrame(blob);
+      try {
+        if (blob) await processGazeFrame(blob);
+      } finally {
+        busy = false;
+      }
     }, "image/jpeg", GAZE_CONFIG.JPEG_QUALITY);
   }, GAZE_CONFIG.CAPTURE_INTERVAL);
 }
@@ -281,6 +288,7 @@ function buildGazeQueryParams() {
     params.set("thresh", String(gazeState.manualThreshold));
   } else {
     params.set("manual", "0");
+    params.set("thresh", "auto");
   }
 
   // Request eye preview images when preview element exists or manual mode
@@ -304,7 +312,9 @@ function updateGazeUI(data) {
       gazeStatusEl.classList.add("gaze-status--looking");
       gazeStatusEl.style.color = "";
     } else {
-      const statusText = data.face ? "Погляд відведено" : "Обличчя не знайдено";
+      const statusText = data.tooFar
+        ? "Сядьте ближче до камери"
+        : (data.face ? "Погляд відведено" : "Обличчя не знайдено");
       gazeStatusEl.innerHTML = `<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg> <span>${statusText}</span>`;
       gazeStatusEl.classList.remove("gaze-status--looking");
       gazeStatusEl.classList.add("gaze-status--not-looking");
@@ -371,7 +381,7 @@ function updateGazeUI(data) {
   // Update calibration status
   const calibStatus = data.manual 
     ? "Ручний режим" 
-    : (data.calibrated ? "Відкалібровано" : "Калібрування...");
+    : (data.calibrated ? "Динамічний (Авто)" : "Калібрування...");
   updateElement("calibStatusMetric", calibStatus);
 
   // Update elapsed time
@@ -519,6 +529,10 @@ function disableManual() {
  * Set preset threshold value
  */
 function setThresholdPreset(val) {
+  if (val === "auto" || val === "Auto") {
+    disableManual();
+    return;
+  }
   enableManual();
   gazeState.manualThreshold = val;
   updateElement("threshVal", String(val));
@@ -597,6 +611,210 @@ function initBurgerMenu() {
 }
 
 // ============================================================================
+// Navigation Dropdown
+// ============================================================================
+
+/**
+ * Initialize navigation dropdown menu (e.g. "Про нас")
+ */
+function initNavDropdown() {
+  const dropdown = document.querySelector(".nav-dropdown");
+  if (!dropdown) return;
+
+  const btn = dropdown.querySelector(".nav-dropdown__btn");
+  const menu = dropdown.querySelector(".nav-dropdown__menu");
+  if (!btn || !menu) return;
+
+  function setDropdownState(open) {
+    dropdown.classList.toggle("is-open", open);
+    btn.setAttribute("aria-expanded", String(open));
+  }
+
+  function toggleDropdown() {
+    const isCurrentlyOpen = dropdown.classList.contains("is-open");
+    setDropdownState(!isCurrentlyOpen);
+  }
+
+  btn.addEventListener("click", function(e) {
+    e.stopPropagation();
+    toggleDropdown();
+  });
+
+  // Keyboard navigation on button
+  btn.addEventListener("keydown", function(e) {
+    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setDropdownState(true);
+      const firstLink = menu.querySelector("a");
+      if (firstLink) firstLink.focus();
+    } else if (e.key === "Escape") {
+      setDropdownState(false);
+      btn.focus();
+    }
+  });
+
+  // Keyboard navigation inside dropdown menu
+  menu.addEventListener("keydown", function(e) {
+    const links = Array.from(menu.querySelectorAll("a"));
+    const currentIndex = links.indexOf(document.activeElement);
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setDropdownState(false);
+      btn.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const nextIndex = (currentIndex + 1) % links.length;
+      links[nextIndex].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prevIndex = (currentIndex - 1 + links.length) % links.length;
+      links[prevIndex].focus();
+    }
+  });
+
+  // Close when clicking outside
+  document.addEventListener("click", function(e) {
+    if (dropdown.classList.contains("is-open") && !dropdown.contains(e.target)) {
+      setDropdownState(false);
+    }
+  });
+
+  // Close on Escape key globally if open
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Escape" && dropdown.classList.contains("is-open")) {
+      setDropdownState(false);
+      btn.focus();
+    }
+  });
+}
+
+/**
+ * Initialize Profile Dropdown Menu in top navigation
+ */
+function initProfileDropdown() {
+  const dropdown = document.getElementById("profileDropdown");
+  if (!dropdown) return;
+
+  const btn = document.getElementById("profileDropdownBtn");
+  const menu = document.getElementById("profileDropdownMenu");
+  if (!btn || !menu) return;
+
+  function setProfileDropdownState(open) {
+    dropdown.classList.toggle("is-open", open);
+    btn.setAttribute("aria-expanded", String(open));
+  }
+
+  function toggleProfileDropdown() {
+    const isCurrentlyOpen = dropdown.classList.contains("is-open");
+    setProfileDropdownState(!isCurrentlyOpen);
+  }
+
+  btn.addEventListener("click", function(e) {
+    e.stopPropagation();
+    toggleProfileDropdown();
+  });
+
+  // Keyboard navigation on button
+  btn.addEventListener("keydown", function(e) {
+    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setProfileDropdownState(true);
+      const firstLink = menu.querySelector("a");
+      if (firstLink) firstLink.focus();
+    } else if (e.key === "Escape") {
+      setProfileDropdownState(false);
+      btn.focus();
+    }
+  });
+
+  // Keyboard navigation inside dropdown menu
+  menu.addEventListener("keydown", function(e) {
+    const links = Array.from(menu.querySelectorAll("a"));
+    const currentIndex = links.indexOf(document.activeElement);
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setProfileDropdownState(false);
+      btn.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const nextIndex = (currentIndex + 1) % links.length;
+      links[nextIndex].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prevIndex = (currentIndex - 1 + links.length) % links.length;
+      links[prevIndex].focus();
+    }
+  });
+
+  // Close when clicking outside
+  document.addEventListener("click", function(e) {
+    if (dropdown.classList.contains("is-open") && !dropdown.contains(e.target)) {
+      setProfileDropdownState(false);
+    }
+  });
+
+  // Close on Escape key globally if open
+  document.addEventListener("keydown", function(e) {
+    if (e.key === "Escape" && dropdown.classList.contains("is-open")) {
+      setProfileDropdownState(false);
+      btn.focus();
+    }
+  });
+}
+
+/**
+ * Initialize Toasters (floating notifications)
+ */
+function initToasts() {
+  const container = document.getElementById("toastContainer");
+  if (!container) return;
+
+  const toasts = container.querySelectorAll(".toast");
+  toasts.forEach(function(toast) {
+    setupToastDismiss(toast);
+  });
+}
+
+function setupToastDismiss(toast, delay = 4500) {
+  if (!toast) return;
+
+  let timer = setTimeout(function() {
+    dismissToast(toast);
+  }, delay);
+
+  // Pause auto-dismiss when hovering over toast
+  toast.addEventListener("mouseenter", function() {
+    clearTimeout(timer);
+  });
+
+  // Resume auto-dismiss on mouse leave
+  toast.addEventListener("mouseleave", function() {
+    timer = setTimeout(function() {
+      dismissToast(toast);
+    }, 2000);
+  });
+
+  const closeBtn = toast.querySelector(".toast__close");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", function(e) {
+      e.preventDefault();
+      clearTimeout(timer);
+      dismissToast(toast);
+    });
+  }
+}
+
+function dismissToast(toast) {
+  if (!toast || toast.classList.contains("toast--hiding")) return;
+  toast.classList.add("toast--hiding");
+  setTimeout(function() {
+    toast.remove();
+  }, 320);
+}
+
+// ============================================================================
 // Initialization
 // ============================================================================
 
@@ -605,8 +823,14 @@ if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", function() {
     initFileUploadHandlers();
     initBurgerMenu();
+    initNavDropdown();
+    initProfileDropdown();
+    initToasts();
   });
 } else {
   initFileUploadHandlers();
   initBurgerMenu();
+  initNavDropdown();
+  initProfileDropdown();
+  initToasts();
 }

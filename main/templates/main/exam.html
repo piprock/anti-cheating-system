@@ -20,7 +20,8 @@
   <!-- ПІБ студента для авторизації сесії -->
   <div class="student-auth-bar">
     <label for="studentName">ПІБ студента:</label>
-    <input id="studentName" type="text" class="input-medium" placeholder="Прізвище Ім'я По батькові" autocomplete="name">
+    <input id="studentName" type="text" class="input-medium" placeholder="Прізвище Ім'я По батькові" autocomplete="name"
+           value="{% if request.user.is_authenticated %}{{ request.user.profile.full_name|default:request.user.get_full_name|default:request.user.username }}{% endif %}">
     <button id="startExamBtn" class="btn btn-green">Почати екзамен</button>
   </div>
 
@@ -35,7 +36,7 @@
         </div>
 
         <div class="mb-md">
-          <p id="question">Введіть своє ПІБ та натисніть «Почати екзамен» для отримання першого запитання.</p>
+          <p id="question">{% if request.user.is_authenticated %}Ваше ПІБ заповнено автоматично з акаунту. Натисніть «Почати екзамен» для старту.{% else %}Введіть своє ПІБ та натисніть «Почати екзамен» для отримання першого запитання.{% endif %}</p>
         </div>
 
         <div class="flex-between flex-wrap gap-sm">
@@ -68,11 +69,6 @@
       <div class="video-preview">
         <video id="cam" muted playsinline></video>
 
-        <div class="video-controls flex-between flex-wrap mt-xs">
-          <button id="manualOnBtn" onclick="enableManual()" class="btn btn-secondary btn-small" disabled>Ручний поріг</button>
-          <button id="manualOffBtn" onclick="disableManual()" class="btn btn-secondary btn-small" disabled>Авторежим</button>
-        </div>
-
         <div id="previewPanel" class="preview-panel">
           <div class="preview-controls">
             <label for="threshSlider">Поріг:</label>
@@ -97,7 +93,7 @@
 
 <script>
 (function () {
-  const key = "{{ sid }}";
+  const key = "{{ survey.key|escapejs }}";
 
   const questionEl = document.getElementById('question');
   const statusEl = document.getElementById('status');
@@ -112,8 +108,6 @@
   const gazeSidInput = document.getElementById('gazeSid');
   const gazeStartBtn = null;
   const gazeStopBtn = null;
-  const manualOnBtn = document.getElementById('manualOnBtn');
-  const manualOffBtn = document.getElementById('manualOffBtn');
 
   let answerTimeSec = 10;
   let totalRaw = 0;
@@ -132,6 +126,12 @@
     }
     audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     return audioStream;
+  }
+
+  function escapeHtml(value) {
+    const el = document.createElement('div');
+    el.textContent = value ?? '';
+    return el.innerHTML;
   }
 
   function stopCountdown() {
@@ -184,7 +184,7 @@
 
         const qtxt = questionEl.textContent;
         if (dd.answer) {
-          logEl.innerHTML += `<div class="log-entry"><b>Q:</b> ${qtxt}<br><b>A:</b> ${dd.answer}</div>`;
+          logEl.innerHTML += `<div class="log-entry"><b>Q:</b> ${escapeHtml(qtxt)}<br><b>A:</b> ${escapeHtml(dd.answer)}</div>`;
         }
 
         if (dd.feedback) {
@@ -200,12 +200,12 @@
       if (dd.summary && dd.saved) {
             logEl.innerHTML += `<div class="exam-summary">
               <div class="exam-summary-title">Підсумок екзамену</div>
-              <p class="mb-sm">${dd.summary.dialogue_result}</p>
+              <p class="mb-sm">${escapeHtml(dd.summary.dialogue_result)}</p>
               <div class="grid grid-equal gap-xs mt-sm text-small">
                 <div><b>Середня точність:</b> ${dd.summary.overall_accuracy}%</div>
                 <div><b>Плагіат:</b> ${dd.summary.plagiarism_score}</div>
                 <div><b>Підсумкова оцінка:</b> <span style="font-weight:700; color:var(--green);">${dd.saved.grade_5} / 5</span></div>
-                <div><b>Час неуваги (погляд):</b> ${dd.saved.gaze_not_looking_pct}%</div>
+                <div><b>Час неуваги (погляд):</b> ${dd.saved.gaze_not_looking_pct}%${dd.saved.gaze_reliable ? '' : ' (замало кадрів, показник ненадійний)'}</div>
                 <div><b>Тривалість:</b> ${dd.saved.duration_sec} c</div>
               </div>
             </div>`;
@@ -217,8 +217,7 @@
           }
 
           stopBtn.disabled = true;
-          if (manualOnBtn) manualOnBtn.disabled = true;
-          if (manualOffBtn) manualOffBtn.disabled = true;
+          stopGaze();
           return;
         }
 
@@ -230,6 +229,10 @@
         questionEl.textContent = dd.next_question;
         progressEl.textContent = `Питання ${idx} з ${totalExam}`;
         statusEl.textContent = 'Слухаю наступну відповідь...';
+
+        if (dd.answer_time_sec) {
+          answerTimeSec = dd.answer_time_sec;
+        }
 
         // Озвучити поточне запитання
         await fetch(`/api/exam/speak/${key}/`, { method: 'POST' });
@@ -282,10 +285,13 @@
       alert("Введіть ПІБ студента.");
       return;
     }
-    const parts = fullname.split(/\s+/).filter(Boolean);
-    if (parts.length < 2 || fullname.length < 5) {
-      alert("ПІБ має складатися щонайменше з двох слів і бути довшим за 5 символів.");
-      return;
+    const isAuthenticated = {% if request.user.is_authenticated %}true{% else %}false{% endif %};
+    if (!isAuthenticated) {
+      const parts = fullname.split(/\s+/).filter(Boolean);
+      if (parts.length < 2 || fullname.length < 5) {
+        alert("ПІБ має складатися щонайменше з двох слів і бути довшим за 5 символів.");
+        return;
+      }
     }
 
     try {
@@ -314,22 +320,21 @@
 
       totalRaw = nameData.total;
       totalExam = Math.max(0, totalRaw - 1);
+      if (nameData.answer_time_sec) {
+        answerTimeSec = nameData.answer_time_sec;
+      }
 
       // Поточне запитання – перше екзаменаційне
       questionEl.textContent = nameData.next_question;
       progressEl.textContent = `Питання ${nameData.idx} з ${totalExam}`;
 
       // Запускаємо gaze тільки після ПІБ
-      if (gazeSidInput) gazeSidInput.value = key;
+      if (gazeSidInput) gazeSidInput.value = initData.sid;
       // Автостарт перевірки погляду після введення ПІБ
       try {
         startGaze();
       } catch (e) {
         console.error("startGaze error:", e);
-      }
-      if (manualOnBtn && manualOffBtn) {
-        manualOnBtn.disabled = false;
-        manualOffBtn.disabled = true;
       }
 
       // Озвучуємо перше запитання

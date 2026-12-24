@@ -19,6 +19,7 @@ from .constants import MIN_VOICE_ANSWER_CHARS
 import logging
 from .models import Survey
 from .persist import persist_session_from_payload
+from .exam_session import is_exam_sid, is_staff_user
 
 # Initialize services & logger
 audio_service = AudioService()
@@ -94,7 +95,7 @@ def anylize_file(request):
 
 def exam_page(request, key: str):
     survey = get_object_or_404(Survey, key=key, active=True)
-    return render(request, "main/exam.html", {"survey": survey, "sid": key})
+    return render(request, "main/exam.html", {"survey": survey})
 
 
 def gaze_stats(request, sid: str):
@@ -107,6 +108,8 @@ def gaze_reset(request, sid: str):
     """Reset gaze frame counters for session."""
     if request.method != "POST":
         return JsonResponse({"error": "POST only"}, status=405)
+    if is_exam_sid(sid):
+        return JsonResponse({"error": "counters of a running exam cannot be reset"}, status=403)
     gaze_service.reset_counters(sid)
     return JsonResponse({"ok": True, "stats": gaze_service.get_stats(sid)})
 
@@ -117,6 +120,9 @@ def gaze_reset(request, sid: str):
 def submit_interview(request, key: str):
     if request.method != "POST":
         return JsonResponse({"error": "POST only"}, status=405)
+    # The payload carries ready-made scores, so students must not be able to send it
+    if not is_staff_user(request.user):
+        return JsonResponse({"error": "teachers only"}, status=403)
 
     get_object_or_404(Survey, key=key, active=True)
 
@@ -134,6 +140,8 @@ def submit_interview(request, key: str):
     if not form.is_valid():
         return JsonResponse({"error": form.errors}, status=400)
     payload = raw  # keep original structure for persistence service
+    if request.user.is_authenticated and "user_id" not in payload:
+        payload["user_id"] = request.user.id
 
     # Delegate persistence and metrics to common helper
     saved = persist_session_from_payload(key, payload)

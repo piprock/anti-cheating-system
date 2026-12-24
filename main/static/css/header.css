@@ -6,18 +6,53 @@
 header {
     background-color: var(--bg-card);
     border-bottom: 1px solid var(--border-color);
-    padding: var(--space-3) 0; /* 12px 0 */
+    padding: var(--space-2) 0 var(--space-3);
     position: sticky;
     top: 0;
     z-index: 100;
     transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
-.header-content {
+/* 1-й РЯДОК: Логотип, тема, доступність, профіль */
+.header-topbar {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: var(--space-3);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: var(--space-2);
+}
+
+.header-topbar__left {
+    display: flex;
+    align-items: center;
+}
+
+.header-topbar__right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-left: auto;
+}
+
+/* 2-й РЯДОК: Основна навігація (зліва), Бургер (справа) */
+.header-mainbar {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
     gap: var(--space-4);
+    position: relative;
+    width: 100%;
+}
+
+.header-mainbar .burger-btn {
+    margin-left: auto;
+}
+
+.header-content {
+    display: flex;
+    flex-direction: column;
 }
 
 .header-content__logo {
@@ -78,11 +113,315 @@ nav a.checked {
     background-color: var(--orange-subtle);
 }
 
+/* ============================================
+   ВИПАДАЮЧЕ МЕНЮ (DROPDOWN) "ПРО НАС"
+   ============================================ */
+
+.nav-dropdown {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.nav-dropdown__btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: var(--text-muted);
+    font-family: var(--font-main);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    padding: var(--space-2) var(--space-3); /* 8px 12px */
+    border-radius: var(--radius-sm);
+    transition: color var(--transition-fast), background-color var(--transition-fast);
+    line-height: var(--line-height-normal);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    user-select: none;
+}
+
+.nav-dropdown__btn:hover,
+.nav-dropdown.is-open .nav-dropdown__btn {
+    color: var(--orange);
+    background-color: var(--orange-subtle);
+}
+
+.nav-dropdown__btn.checked {
+    color: var(--orange);
+    font-weight: var(--font-weight-semibold);
+    background-color: var(--orange-subtle);
+}
+
+.nav-dropdown__btn:focus-visible {
+    outline: 2px solid var(--orange);
+    outline-offset: 2px;
+}
+
+.nav-dropdown__arrow {
+    transition: transform var(--transition-fast);
+    stroke-width: 2.5;
+}
+
+.nav-dropdown.is-open .nav-dropdown__arrow {
+    transform: rotate(180deg);
+}
+
+/* Меню випадаючого списку */
+.nav-dropdown__menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    left: 0;
+    min-width: 220px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: var(--space-1);
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.35), 0 8px 10px -6px rgba(0, 0, 0, 0.25);
+    z-index: 120;
+    flex-direction: column;
+    gap: 2px;
+}
+
+[data-theme="light"] .nav-dropdown__menu {
+    box-shadow: 0 10px 25px -5px rgba(41, 37, 36, 0.12), 0 8px 10px -6px rgba(41, 37, 36, 0.08);
+}
+
+/* Пункт випадаючого списку */
+.nav-dropdown__item {
+    display: flex;
+    align-items: center;
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-main);
+    text-decoration: none;
+    font-family: var(--font-main);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    border-radius: var(--radius-sm);
+    transition: color var(--transition-fast), background-color var(--transition-fast);
+    white-space: nowrap;
+    line-height: var(--line-height-normal);
+}
+
+.nav-dropdown__item:hover,
+.nav-dropdown__item:focus-visible {
+    color: #ffffff;
+    background-color: var(--orange);
+}
+
+.nav-dropdown__item.checked {
+    color: var(--orange);
+    font-weight: var(--font-weight-semibold);
+    background-color: var(--orange-subtle);
+}
+
+.nav-dropdown__item.checked:hover,
+.nav-dropdown__item.checked:focus-visible {
+    color: #ffffff;
+    background-color: var(--orange);
+}
+
+.nav-dropdown__item:focus-visible {
+    outline: 2px solid var(--orange);
+    outline-offset: -2px;
+}
+
+/* Десктоп: відкриття при наведенні або активному стані */
+@media (min-width: 992px) {
+    .nav-dropdown:hover .nav-dropdown__arrow {
+        transform: rotate(180deg);
+    }
+
+    .nav-dropdown:hover .nav-dropdown__menu,
+    .nav-dropdown.is-open .nav-dropdown__menu {
+        display: flex;
+        animation: dropdownFadeIn 0.15s ease forwards;
+    }
+
+    /* Невидимий місток між кнопкою та меню для безперервного hover */
+    .nav-dropdown::after {
+        content: "";
+        position: absolute;
+        top: 100%;
+        left: 0;
+        width: 100%;
+        height: var(--space-1);
+        display: block;
+    }
+}
+
+@keyframes dropdownFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Підтримка високого контрасту */
+[data-colorblind="high-contrast"] .nav-dropdown__menu {
+    border: 2px solid var(--border-color);
+}
+
+[data-colorblind="high-contrast"] .nav-dropdown__item {
+    text-decoration: underline;
+}
+
 /* Блок дій у шапці (Доступність, Тема, Вхід) */
 .header-actions {
     display: flex;
     align-items: center;
     gap: var(--space-2);
+}
+
+/* Профіль - спадне меню */
+.profile-dropdown {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.profile-dropdown__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    font-family: var(--font-main);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+    transition: all var(--transition-fast);
+}
+
+.profile-dropdown__btn:hover,
+.profile-dropdown.is-open .profile-dropdown__btn {
+    border-color: var(--orange);
+    color: var(--orange);
+}
+
+.profile-dropdown__avatar {
+    color: var(--orange);
+    display: flex;
+    align-items: center;
+}
+
+.profile-dropdown__shortname {
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.profile-dropdown__arrow {
+    transition: transform var(--transition-fast);
+}
+
+.profile-dropdown.is-open .profile-dropdown__arrow {
+    transform: rotate(180deg);
+}
+
+.profile-dropdown__menu {
+    position: absolute;
+    top: calc(100% + var(--space-2));
+    right: 0;
+    min-width: 260px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    padding: var(--space-3);
+    display: none;
+    flex-direction: column;
+    gap: var(--space-1);
+    z-index: 1000;
+}
+
+.profile-dropdown.is-open .profile-dropdown__menu {
+    display: flex;
+}
+
+.profile-dropdown__header {
+    padding: var(--space-2) var(--space-2) var(--space-3);
+    text-align: left;
+}
+
+.profile-dropdown__fullname {
+    font-weight: var(--font-weight-bold);
+    color: var(--text-main);
+    font-size: var(--font-size-sm);
+    margin-bottom: var(--space-1);
+}
+
+.profile-dropdown__badges {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.profile-dropdown__email {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+}
+
+.profile-dropdown__divider {
+    height: 1px;
+    background-color: var(--border-color);
+    margin: var(--space-1) 0;
+}
+
+.profile-dropdown__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-main);
+    text-decoration: none;
+    font-size: var(--font-size-sm);
+    border-radius: var(--radius-sm);
+    transition: all var(--transition-fast);
+    text-align: left;
+}
+
+.profile-dropdown__item:hover,
+.profile-dropdown__item:focus-visible {
+    background-color: var(--orange);
+    color: #ffffff;
+}
+
+.profile-dropdown__item:hover svg,
+.profile-dropdown__item:focus-visible svg {
+    stroke: #ffffff;
+}
+
+.profile-dropdown__item:focus-visible {
+    outline: 2px solid var(--orange);
+    outline-offset: -2px;
+}
+
+.profile-dropdown__item--logout {
+    color: var(--red);
+}
+
+.profile-dropdown__item--logout:hover,
+.profile-dropdown__item--logout:focus-visible {
+    background-color: var(--red);
+    color: #ffffff;
+}
+
+.profile-dropdown__item--logout:hover svg,
+.profile-dropdown__item--logout:focus-visible svg {
+    stroke: #ffffff;
 }
 
 /* Кнопка швидкого перемикання теми (Сонце / Місяць) */
@@ -269,6 +608,67 @@ nav a.checked {
     .header-nav a.checked {
         background-color: var(--orange-subtle);
         color: var(--orange);
+    }
+
+    /* Адаптивність випадаючого меню в мобільному списку */
+    .nav-dropdown {
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .nav-dropdown__btn {
+        width: 100%;
+        justify-content: space-between;
+        padding: var(--space-3) var(--space-4);
+        font-size: var(--font-size-base);
+        border-radius: var(--radius-md);
+        min-height: 44px;
+    }
+
+    .nav-dropdown:hover .nav-dropdown__arrow {
+        transform: none; /* На мобільних поворот тільки при відкритті */
+    }
+
+    .nav-dropdown.is-open .nav-dropdown__arrow {
+        transform: rotate(180deg);
+    }
+
+    .nav-dropdown__menu {
+        position: static;
+        width: 100%;
+        min-width: unset;
+        box-shadow: none;
+        border: none;
+        border-left: 2px solid var(--border-color);
+        border-radius: 0;
+        padding: var(--space-1) 0 var(--space-1) var(--space-3);
+        margin-left: var(--space-4);
+        margin-top: var(--space-1);
+        margin-bottom: var(--space-1);
+        background: transparent;
+        display: none;
+        flex-direction: column;
+        gap: var(--space-1);
+    }
+
+    .nav-dropdown.is-open .nav-dropdown__menu {
+        display: flex;
+    }
+
+    .nav-dropdown__item {
+        padding: var(--space-2) var(--space-3);
+        font-size: var(--font-size-sm);
+        min-height: 40px;
+        border-radius: var(--radius-sm);
+    }
+
+    .nav-dropdown__item:hover,
+    .nav-dropdown__item:focus-visible,
+    .nav-dropdown__item.checked:hover,
+    .nav-dropdown__item.checked:focus-visible {
+        background-color: var(--orange);
+        color: #ffffff;
     }
 }
 

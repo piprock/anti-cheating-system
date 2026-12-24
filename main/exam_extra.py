@@ -3,7 +3,7 @@ import os
 import tempfile
 import logging
 
-from django.http import JsonResponse, HttpResponse
+from django.http import JsonResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 
@@ -11,22 +11,14 @@ from .models import InterviewSession
 from .services import AudioService, GPTService, ExamService
 from .forms import VoiceAnswerUploadForm
 from .constants import MIN_VOICE_ANSWER_CHARS
-from .persist import persist_session_from_payload
+from .exam_controller import _finalize_and_persist
+from .exam_session import can_view_result, get_exam_sid
 
 # Initialize services & logger
 audio_service = AudioService()
 gpt_service = GPTService()
 exam_service = ExamService()
 logger = logging.getLogger(__name__)
-
-
-def _parse_pib(fullname: str) -> tuple[str, str, str]:
-    """Parse Ukrainian full name (ПІБ) into components."""
-    parts = fullname.strip().split()
-    last = parts[0] if len(parts) >= 1 else ""
-    first = parts[1] if len(parts) >= 2 else ""
-    middle = " ".join(parts[2:]) if len(parts) >= 3 else ""
-    return first, last, middle
 
 
 @csrf_exempt
@@ -38,7 +30,8 @@ def exam_speak_current_question(request, key: str):
     if request.method != "POST":
         return JsonResponse({"error": "POST only"}, status=405)
     
-    state = exam_service.get_exam_state(key)
+    sid = get_exam_sid(request, key)
+    state = exam_service.get_exam_state(sid) if sid else None
     if not state:
         return JsonResponse({"error": "exam not started"}, status=400)
 
@@ -72,7 +65,8 @@ def exam_voice_answer_upload(request, key: str):
     if request.method != "POST":
         return JsonResponse({"error": "POST only"}, status=405)
 
-    state = exam_service.get_exam_state(key)
+    sid = get_exam_sid(request, key)
+    state = exam_service.get_exam_state(sid) if sid else None
     if not state:
         return JsonResponse({"error": "exam not started"}, status=400)
 
@@ -121,13 +115,14 @@ def exam_voice_answer_upload(request, key: str):
         score, feedback = gpt_service.score_answer(current_q, user_answer)
     
     exam_service.record_answer(state, user_answer, score, feedback)
-    exam_service.save_exam_state(key, state)
+    exam_service.save_exam_state(sid, state)
     last_entry = state["qa_log"][-1]
 
     # If more questions remain - return intermediate result and next question text
     next_q = exam_service.get_current_question(state)
     if next_q is not None:
         idx, total = exam_service.get_progress(state)
+        q_times = state.get("question_times") or []
         return JsonResponse({
             "done": False,
             "idx": idx,
@@ -136,25 +131,11 @@ def exam_voice_answer_upload(request, key: str):
             "accuracy_score": last_entry["accuracy_score"],
             "answer": last_entry["answer"],
             "next_question": next_q,
+            "answer_time_sec": q_times[idx] if idx < len(q_times) else 15,
         })
 
     # Exam complete - calculate summary and persist session
-    graded = exam_service.get_graded_answers(state)
-    summary_text, overall_acc, plag_score = gpt_service.summarize_exam(graded)
-
-    first, last, middle = _parse_pib(state["student_fullname"])
-    payload = exam_service.build_session_payload(state, summary_text, overall_acc, plag_score)
-    persisted = persist_session_from_payload(key, payload)
-
-    return JsonResponse({
-        "done": True,
-        "feedback": last_entry["feedback"],
-        "accuracy_score": last_entry["accuracy_score"],
-        "answer": last_entry["answer"],
-        "summary": payload["summary"],
-        "student": f"{last} {first}",
-        "saved": persisted,
-    })
+    return JsonResponse(_finalize_and_persist(request, key, sid, state))
 
 
 def exam_export_session(request, session_id: int):
@@ -162,6 +143,9 @@ def exam_export_session(request, session_id: int):
     Вивантаження результатів конкретного екзамену у Excel-дружній CSV.
     """
     session = get_object_or_404(InterviewSession, pk=session_id)
+    if not can_view_result(request, session):
+        return HttpResponseForbidden("У вас немає доступу до цих результатів.")
+
     # Додаємо UTF‑8 BOM, щоб Excel коректно розпізнав кодування й кирилицю
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     filename = f"exam_{session_id}.csv"
@@ -181,6 +165,11 @@ def exam_export_session(request, session_id: int):
     writer.writerow(["Середня точність, %", session.overall_accuracy])
     writer.writerow(["Плагіат, %", session.plagiarism_score])
     writer.writerow(["Погляд не на екран, %", session.gaze_not_looking_pct])
+    gaze = (session.raw_payload or {}).get("gaze")
+    if gaze:
+        writer.writerow(["Отримано кадрів контролю погляду, %", gaze["coverage_pct"]])
+        if not gaze["reliable"]:
+            writer.writerow(["Увага", "Кадрів замало: показник погляду ненадійний"])
     writer.writerow(["Оцінка (1-5)", session.grade_5])
     writer.writerow([])
 

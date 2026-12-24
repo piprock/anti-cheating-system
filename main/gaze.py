@@ -1,17 +1,53 @@
-import os, time, base64, logging
+import os, time, base64, logging, queue, threading
 import numpy as np
 import cv2, dlib
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
 from .services import GazeService
-from .constants import GAZE_DEFAULT_THRESH
+from .constants import GAZE_DEFAULT_THRESH, GAZE_MIN_EYE_WIDTH_PX
+from .exam_session import is_exam_sid
 
 gaze_service = GazeService()
 logger = logging.getLogger(__name__)
 
 PREDICTOR_PATH = os.path.join(settings.BASE_DIR, 'shape_predictor_68_face_landmarks.dat')
-face_detector = dlib.get_frontal_face_detector()
+
+
+class DetectorPool:
+    """
+    Callable set of face detectors, each used by one thread at a time.
+
+    dlib releases the GIL while detecting, and a detector keeps internal state,
+    so sharing one instance between request threads returns wrong faces.
+    Detectors are slow to create, therefore they are created on demand and reused.
+    """
+
+    def __init__(self, size, factory=dlib.get_frontal_face_detector):
+        self._factory = factory
+        self._free = queue.LifoQueue()
+        self._free.put(factory())
+        self._to_create = size - 1
+        self._lock = threading.Lock()
+
+    def _take(self):
+        try:
+            return self._free.get_nowait()
+        except queue.Empty:
+            with self._lock:
+                create = self._to_create > 0
+                self._to_create -= create
+            return self._factory() if create else self._free.get()
+
+    def __call__(self, gray):
+        detector = self._take()
+        try:
+            return detector(gray)
+        finally:
+            self._free.put(detector)
+
+
+face_detector = DetectorPool(os.cpu_count() or 1)
 landmark_predictor = dlib.shape_predictor(PREDICTOR_PATH)
 
 CENTER_SCALE_FACTOR = 1.3
@@ -141,7 +177,8 @@ def gaze_frame(request):
     manual_param = request.GET.get('manual', '').strip().lower()
     thresh_param = request.GET.get('thresh', '').strip().lower()
 
-    is_auto = (thresh_param == 'auto') or (manual_param in ('0', 'false', 'off', 'no', 'auto'))
+    # During a graded exam the student must not control the threshold
+    is_auto = is_exam_sid(sid) or (thresh_param == 'auto') or (manual_param in ('0', 'false', 'off', 'no', 'auto'))
     manual_flag = (not is_auto) and (manual_param in ('1', 'true', 'on', 'yes'))
     manual_off   = is_auto or (manual_param == '0')
     preview_flag = request.GET.get('preview', '').lower() in ('1', 'true', 'on', 'yes')
@@ -201,6 +238,22 @@ def gaze_frame(request):
     right_eye = pts[42:48]
     left_roi, left_mask, _, _ = get_eye_roi(frame, left_eye, return_mask=True)
     right_roi, right_mask, _, _ = get_eye_roi(frame, right_eye, return_mask=True)
+
+    if min(left_roi.shape[1], right_roi.shape[1]) < GAZE_MIN_EYE_WIDTH_PX:
+        # Too few pixels to decide: do not count the frame for or against the student.
+        # Skipped frames lower the coverage reported to the teacher (see persist.py).
+        stats = gaze_service.get_stats(sid)
+        return JsonResponse({
+            "sid": sid,
+            "manual": sess["manual"],
+            "face": True,
+            "tooFar": True,
+            "calibrated": sess["calibrated"],
+            "thresh": sess["thresh_value"],
+            "isLooking": None,
+            "notLookingPct": stats["not_looking_pct"],
+            "elapsedSec": stats["elapsed_sec"],
+        })
 
     if not sess["manual"]:
         face_roi = gray[max(0, face.top()):min(360, face.bottom()), max(0, face.left()):min(640, face.right())]

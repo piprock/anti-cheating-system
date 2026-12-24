@@ -86,6 +86,9 @@
                 {{ session.gaze_not_looking_pct|floatformat:1 }}%
             </span>
             <span class="stat-card__sub">Штраф при &gt;= 35%</span>
+            {% if session.raw_payload.gaze and not session.raw_payload.gaze.reliable %}
+                <span class="stat-card__sub" style="color: var(--red);">Отримано лише {{ session.raw_payload.gaze.coverage_pct }}% кадрів, показник ненадійний</span>
+            {% endif %}
         </div>
     </div>
 

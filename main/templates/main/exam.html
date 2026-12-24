@@ -69,11 +69,6 @@
       <div class="video-preview">
         <video id="cam" muted playsinline></video>
 
-        <div class="video-controls flex-between flex-wrap mt-xs">
-          <button id="manualOnBtn" onclick="enableManual()" class="btn btn-secondary btn-small" disabled>Ручний поріг</button>
-          <button id="manualOffBtn" onclick="disableManual()" class="btn btn-secondary btn-small" disabled>Авторежим</button>
-        </div>
-
         <div id="previewPanel" class="preview-panel">
           <div class="preview-controls">
             <label for="threshSlider">Поріг:</label>
@@ -98,7 +93,7 @@
 
 <script>
 (function () {
-  const key = "{{ sid }}";
+  const key = "{{ survey.key|escapejs }}";
 
   const questionEl = document.getElementById('question');
   const statusEl = document.getElementById('status');
@@ -113,8 +108,6 @@
   const gazeSidInput = document.getElementById('gazeSid');
   const gazeStartBtn = null;
   const gazeStopBtn = null;
-  const manualOnBtn = document.getElementById('manualOnBtn');
-  const manualOffBtn = document.getElementById('manualOffBtn');
 
   let answerTimeSec = 10;
   let totalRaw = 0;
@@ -133,6 +126,12 @@
     }
     audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     return audioStream;
+  }
+
+  function escapeHtml(value) {
+    const el = document.createElement('div');
+    el.textContent = value ?? '';
+    return el.innerHTML;
   }
 
   function stopCountdown() {
@@ -185,7 +184,7 @@
 
         const qtxt = questionEl.textContent;
         if (dd.answer) {
-          logEl.innerHTML += `<div class="log-entry"><b>Q:</b> ${qtxt}<br><b>A:</b> ${dd.answer}</div>`;
+          logEl.innerHTML += `<div class="log-entry"><b>Q:</b> ${escapeHtml(qtxt)}<br><b>A:</b> ${escapeHtml(dd.answer)}</div>`;
         }
 
         if (dd.feedback) {
@@ -201,12 +200,12 @@
       if (dd.summary && dd.saved) {
             logEl.innerHTML += `<div class="exam-summary">
               <div class="exam-summary-title">Підсумок екзамену</div>
-              <p class="mb-sm">${dd.summary.dialogue_result}</p>
+              <p class="mb-sm">${escapeHtml(dd.summary.dialogue_result)}</p>
               <div class="grid grid-equal gap-xs mt-sm text-small">
                 <div><b>Середня точність:</b> ${dd.summary.overall_accuracy}%</div>
                 <div><b>Плагіат:</b> ${dd.summary.plagiarism_score}</div>
                 <div><b>Підсумкова оцінка:</b> <span style="font-weight:700; color:var(--green);">${dd.saved.grade_5} / 5</span></div>
-                <div><b>Час неуваги (погляд):</b> ${dd.saved.gaze_not_looking_pct}%</div>
+                <div><b>Час неуваги (погляд):</b> ${dd.saved.gaze_not_looking_pct}%${dd.saved.gaze_reliable ? '' : ' (замало кадрів, показник ненадійний)'}</div>
                 <div><b>Тривалість:</b> ${dd.saved.duration_sec} c</div>
               </div>
             </div>`;
@@ -218,8 +217,7 @@
           }
 
           stopBtn.disabled = true;
-          if (manualOnBtn) manualOnBtn.disabled = true;
-          if (manualOffBtn) manualOffBtn.disabled = true;
+          stopGaze();
           return;
         }
 
@@ -331,16 +329,12 @@
       progressEl.textContent = `Питання ${nameData.idx} з ${totalExam}`;
 
       // Запускаємо gaze тільки після ПІБ
-      if (gazeSidInput) gazeSidInput.value = key;
+      if (gazeSidInput) gazeSidInput.value = initData.sid;
       // Автостарт перевірки погляду після введення ПІБ
       try {
         startGaze();
       } catch (e) {
         console.error("startGaze error:", e);
-      }
-      if (manualOnBtn && manualOffBtn) {
-        manualOnBtn.disabled = false;
-        manualOffBtn.disabled = true;
       }
 
       // Озвучуємо перше запитання

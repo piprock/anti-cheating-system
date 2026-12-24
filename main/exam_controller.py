@@ -20,6 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .models import Survey
 from .services import AudioService, GPTService, ExamService
 from .persist import persist_session_from_payload
+from .exam_session import get_exam_sid, new_exam_sid, remember_result
 from .constants import MIN_VOICE_ANSWER_CHARS
 
 logger = logging.getLogger(__name__)
@@ -44,12 +45,13 @@ def _save_answers(state: Dict[str, Any], question: str, user_answer: str) -> tup
     return score, feedback
 
 
-def _finalize_and_persist(key: str, state: Dict[str, Any]) -> Dict[str, Any]:
+def _finalize_and_persist(request: HttpRequest, key: str, sid: str, state: Dict[str, Any]) -> Dict[str, Any]:
     """Finalize exam: summarize, build payload, persist to database."""
     graded = exam_service.get_graded_answers(state)
     summary_text, overall_acc, plag_score = gpt_service.summarize_exam(graded)
     payload = exam_service.build_session_payload(state, summary_text, overall_acc, plag_score)
-    persisted = persist_session_from_payload(key, payload)
+    persisted = persist_session_from_payload(key, payload, sid=sid)
+    remember_result(request, persisted["session_id"])
     
     last_entry = state.get("qa_log", [{}])[-1]
     first, last, _ = exam_service._parse_pib(state.get("student_fullname", ""))
@@ -65,9 +67,10 @@ def _finalize_and_persist(key: str, state: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _handle_exam_answer_common(key: str, user_answer: str, speak_next: bool = False) -> Dict[str, Any]:
+def _handle_exam_answer_common(request: HttpRequest, key: str, user_answer: str, speak_next: bool = False) -> Dict[str, Any]:
     """Common flow for text and voice answers."""
-    state = exam_service.get_exam_state(key)
+    sid = get_exam_sid(request, key)
+    state = exam_service.get_exam_state(sid) if sid else None
     if not state:
         return {"error": "exam not started"}
     
@@ -76,7 +79,7 @@ def _handle_exam_answer_common(key: str, user_answer: str, speak_next: bool = Fa
         return {"error": "no more questions"}
     
     score, feedback = _save_answers(state, current_q, (user_answer or "").strip())
-    exam_service.save_exam_state(key, state)
+    exam_service.save_exam_state(sid, state)
 
     # Check if there's a next question
     next_q = exam_service.get_current_question(state)
@@ -102,7 +105,9 @@ def _handle_exam_answer_common(key: str, user_answer: str, speak_next: bool = Fa
         }
     
     # Exam complete - finalize
-    return _finalize_and_persist(key, state)
+    return _finalize_and_persist(request, key, sid, state)
+
+
 @csrf_exempt
 def exam_start(request: HttpRequest, key: str) -> JsonResponse:
     """Initialize exam session and speak first question."""
@@ -121,7 +126,8 @@ def exam_start(request: HttpRequest, key: str) -> JsonResponse:
             questions.append(str(q))
             question_times.append(getattr(survey, "answer_time_sec", 15) or 15)
     
-    state = exam_service.start_exam(key, questions)
+    sid = new_exam_sid(request, key)
+    state = exam_service.start_exam(sid, questions)
     state["question_times"] = question_times
 
     if request.user.is_authenticated:
@@ -130,7 +136,6 @@ def exam_start(request: HttpRequest, key: str) -> JsonResponse:
             state["student_fullname"] = request.user.profile.full_name
         elif request.user.get_full_name():
             state["student_fullname"] = request.user.get_full_name()
-        exam_service.save_exam_state(key, state)
         try:
             from .models import ActivityLog
             ActivityLog.objects.create(
@@ -141,6 +146,9 @@ def exam_start(request: HttpRequest, key: str) -> JsonResponse:
             )
         except Exception:
             pass
+
+    # Save for anonymous students too: otherwise per-question times are lost
+    exam_service.save_exam_state(sid, state)
 
     first_question = questions[0] if questions else ""
     first_time = question_times[0] if question_times else (getattr(survey, "answer_time_sec", 10) or 10)
@@ -153,11 +161,14 @@ def exam_start(request: HttpRequest, key: str) -> JsonResponse:
     
     return JsonResponse({
         "ok": True,
+        "sid": sid,
         "question": first_question,
         "idx": 0,
         "total": len(questions),
         "answer_time_sec": first_time,
     })
+
+
 @csrf_exempt
 def exam_answer(request: HttpRequest, key: str) -> JsonResponse:
     """Handle text answer submission."""
@@ -170,11 +181,13 @@ def exam_answer(request: HttpRequest, key: str) -> JsonResponse:
         return JsonResponse({"error": f"invalid json: {e}"}, status=400)
     
     user_answer = (data.get("answer") or "").strip()
-    result = _handle_exam_answer_common(key, user_answer, speak_next=False)
+    result = _handle_exam_answer_common(request, key, user_answer, speak_next=False)
     
     if "error" in result:
         return JsonResponse(result, status=400)
     return JsonResponse(result)
+
+
 @csrf_exempt
 def exam_voice_answer(request: HttpRequest, key: str) -> JsonResponse:
     """Handle voice answer via microphone recording."""
@@ -191,7 +204,7 @@ def exam_voice_answer(request: HttpRequest, key: str) -> JsonResponse:
     ua = (user_answer or "").strip()
     if len(ua) < MIN_VOICE_ANSWER_CHARS:
         logger.info("Voice answer too short; treating as empty for key=%s", key)
-    result = _handle_exam_answer_common(key, ua, speak_next=True)
+    result = _handle_exam_answer_common(request, key, ua, speak_next=True)
     
     if "error" in result:
         return JsonResponse(result, status=400)

@@ -241,11 +241,18 @@ function startGazeCapture(video) {
   canvas.height = GAZE_CONFIG.VIDEO_HEIGHT;
   const ctx = canvas.getContext("2d");
 
-  gazeState.timerId = setInterval(async () => {
+  let busy = false;  // skip a tick while the previous frame is still being processed
+  gazeState.timerId = setInterval(() => {
+    if (busy) return;
+    busy = true;
     ctx.drawImage(video, 0, 0, GAZE_CONFIG.VIDEO_WIDTH, GAZE_CONFIG.VIDEO_HEIGHT);
     
     canvas.toBlob(async (blob) => {
-      await processGazeFrame(blob);
+      try {
+        if (blob) await processGazeFrame(blob);
+      } finally {
+        busy = false;
+      }
     }, "image/jpeg", GAZE_CONFIG.JPEG_QUALITY);
   }, GAZE_CONFIG.CAPTURE_INTERVAL);
 }
@@ -305,7 +312,9 @@ function updateGazeUI(data) {
       gazeStatusEl.classList.add("gaze-status--looking");
       gazeStatusEl.style.color = "";
     } else {
-      const statusText = data.face ? "Погляд відведено" : "Обличчя не знайдено";
+      const statusText = data.tooFar
+        ? "Сядьте ближче до камери"
+        : (data.face ? "Погляд відведено" : "Обличчя не знайдено");
       gazeStatusEl.innerHTML = `<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg> <span>${statusText}</span>`;
       gazeStatusEl.classList.remove("gaze-status--looking");
       gazeStatusEl.classList.add("gaze-status--not-looking");
